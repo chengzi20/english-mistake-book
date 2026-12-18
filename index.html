@@ -195,6 +195,28 @@
   .focus-tip{font-size:11.5px;color:var(--sub);margin-top:10px;line-height:1.5}
   .wk-bar.today{outline:2px solid var(--primary)}
 
+  /* 题库管理 */
+  .cards-toolbar{display:flex;gap:9px}
+  .cards-toolbar input{flex:1;min-width:0}
+  .cards-toolbar select{flex:none;width:132px}
+  .cards-count{font-size:12px;color:var(--sub);margin-top:8px}
+  .batch-bar{display:flex;align-items:center;gap:8px;margin-top:9px;background:var(--primary-soft);border-radius:10px;padding:8px 10px;flex-wrap:wrap}
+  .batch-bar .bcount{font-size:12.5px;font-weight:700;color:var(--primary);flex:1}
+  .batch-bar select{width:112px;font-size:12.5px;padding:7px 8px;border-radius:8px;border:1px solid var(--line);font-family:inherit}
+  .batch-bar .mini-btn{height:32px;min-width:0;font-size:12.5px;padding:0 10px}
+  .cards-list{display:flex;flex-direction:column;gap:9px;margin-top:12px}
+  .card-item{display:flex;align-items:flex-start;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:11px 12px;transition:border-color .15s,background .15s}
+  .card-item.sel{border-color:var(--primary);background:var(--primary-soft)}
+  .card-item .chk{flex:none;width:20px;height:20px;margin-top:2px;accent-color:var(--primary);cursor:pointer}
+  .card-item .body{flex:1;min-width:0;cursor:pointer}
+  .card-item .q{font-size:14px;font-weight:600;line-height:1.45;word-break:break-word}
+  .card-item .a{font-size:12.5px;color:var(--green);margin-top:3px;word-break:break-word}
+  .card-item .meta{font-size:11.5px;color:var(--sub);margin-top:5px;display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+  .card-item .ops{flex:none;display:flex;flex-direction:column;gap:6px}
+  .card-item .ops button{width:46px;height:30px;border:1px solid var(--line);background:#fff;border-radius:8px;font-size:12px;cursor:pointer;color:var(--sub);font-family:inherit}
+  .card-item .ops button.del{color:var(--red);border-color:#f3c9c9}
+  .card-item .ops button:active{transform:scale(.95)}
+
   /* 数据安全：备份状态条 */
   .backup-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
     background:var(--card);border:1px solid var(--line);border-left:4px solid var(--green);
@@ -273,6 +295,7 @@
   <div class="tabs">
     <button class="tab active" data-tab="review"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15-6.7L21 8M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M21 4v4h-4M3 20v-4h4"/></svg>复习 Review</button>
     <button class="tab" data-tab="input"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>录入 Add</button>
+    <button class="tab" data-tab="cards"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18"/></svg>题库 Cards</button>
     <button class="tab" data-tab="stats"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>统计 Stats</button>
   </div>
 
@@ -339,6 +362,24 @@
       <button class="submit" id="btnAdd">保存这条错题 Save this mistake</button>
       <p class="hint">不用截图。看到错处，直接打字记下来就行。新卡片今天就会出现在这里待复习。 No screenshot needed. Just type it down. New cards show up here to review today.</p>
     </div>
+  </section>
+
+  <!-- 题库管理 -->
+  <section class="panel" id="panel-cards">
+    <div class="form-card" style="padding:12px 14px">
+      <div class="cards-toolbar">
+        <input id="cardSearch" type="text" placeholder="搜索题干 / 答案 / 笔记 Search…">
+        <select id="cardCat"><option value="">全部分类 All</option></select>
+      </div>
+      <div class="cards-count" id="cardsCount"></div>
+      <div class="batch-bar" id="batchBar" style="display:none">
+        <span class="bcount" id="batchCount">已选 0 张</span>
+        <select id="batchCat"><option value="">改分类…</option></select>
+        <button class="mini-btn" id="batchDelBtn" style="background:var(--red)" type="button">删除</button>
+        <button class="mini-btn" id="batchClearBtn" style="background:var(--sub)" type="button">取消选择</button>
+      </div>
+    </div>
+    <div class="cards-list" id="cardsList"></div>
   </section>
 
   <!-- 统计 -->
@@ -668,7 +709,7 @@
     lastReview:'上次复习'
   };
   var state = { records: [], loadedOnline:false, view:'review', reviewed:0, rateReady:false,
-    revealed:false, lastInput:'', curAns:'', editingId:null, q:[], qi:0, qTotal:0, qDone:false, retry:{}, focusId:null, loopIds:{} };
+    revealed:false, lastInput:'', curAns:'', editingId:null, q:[], qi:0, qTotal:0, qDone:false, retry:{}, focusId:null, loopIds:{}, sel:{} };
   var pending = loadPending();
   var SCHEMA_OPTIONS = {};
   var SCHEMA_TYPES = {};
@@ -1222,7 +1263,93 @@
   }
 
   /* ---------- 渲染 ---------- */
-  function renderAll(){ renderToday(); renderDoneToday(); renderReview(); renderStats(); renderBackup(); }
+  function renderAll(){ renderToday(); renderDoneToday(); renderReview(); renderStats(); renderCards(); renderBackup(); }
+
+  /* ---------- 题库管理 ---------- */
+  function fillCardFilters(){
+    var cats = CATS6.concat([CAT_UNSORTED]);
+    ['#cardCat','#batchCat'].forEach(function(selId){
+      var sel=$(selId); if(!sel) return;
+      var first = sel.options[0] ? sel.options[0].textContent : '';
+      var firstVal = sel.options[0] ? sel.options[0].value : '';
+      sel.innerHTML='';
+      var o0=document.createElement('option'); o0.value=firstVal; o0.textContent=first; sel.appendChild(o0);
+      cats.forEach(function(name){
+        var el=document.createElement('option'); el.value=name; el.textContent=name; sel.appendChild(el);
+      });
+    });
+  }
+  function cardMatches(r, q, cat){
+    var rc = r['分类'] || CAT_UNSORTED;
+    if(cat && rc!==cat) return false;
+    if(q){
+      var hay=[r['题干'],r['我的答案'],r['正确答案'],r['笔记'],r['填空题干']].join('\u0001').toLowerCase();
+      if(hay.indexOf(q)<0) return false;
+    }
+    return true;
+  }
+  function renderCards(){
+    var listEl=$('#cardsList'); if(!listEl) return;
+    state.sel = state.sel||{};
+    var q=((($('#cardSearch')&&$('#cardSearch').value)||'')).trim().toLowerCase();
+    var cat=(($('#cardCat')&&$('#cardCat').value))||'';
+    var all=state.records||[];
+    var shown=all.filter(function(r){ return cardMatches(r,q,cat); });
+    shown.sort(function(a,b){ return String(a['下次复习']||'').localeCompare(String(b['下次复习']||'')); });
+    var html='';
+    shown.forEach(function(r){
+      var sel=state.sel[r._id];
+      var over=isOver(r), mastered=isMastered(r);
+      html+='<div class="card-item'+(sel?' sel':'')+'" data-id="'+esc(r._id)+'">'+
+        '<input class="chk" type="checkbox"'+(sel?' checked':'')+'>'+
+        '<div class="body">'+
+          '<div class="q">'+esc(r['题干']||r['填空题干']||'（无题干）(No prompt)')+'</div>'+
+          (r['正确答案']?'<div class="a">✓ '+esc(r['正确答案'])+'</div>':'')+
+          '<div class="meta">'+
+            '<span class="badge">'+esc(r['分类']||CAT_UNSORTED)+'</span>'+
+            (over?'<span class="badge over">已逾期 Overdue</span>':(mastered?'<span class="badge loop">已掌握 Mastered</span>':'<span class="badge due">下次 '+(fmtMD(r['下次复习'])||'—')+'</span>'))+
+            (r['上次复习']?'<span>上次复习 '+(fmtMD(r['上次复习'])||'')+'</span>':'<span>未复习 New</span>')+
+          '</div>'+
+        '</div>'+
+        '<div class="ops"><button class="edit" type="button">编辑</button><button class="del" type="button">删除</button></div>'+
+      '</div>';
+    });
+    if(!shown.length) html='<div class="empty">没有匹配的卡片 No matching cards</div>';
+    listEl.innerHTML=html;
+    var cnt=$('#cardsCount'); if(cnt) cnt.textContent='共 '+all.length+' 张 · 显示 '+shown.length+' 张'+((q||cat)?'（筛选中 filtered）':'');
+    updateBatchBar();
+  }
+  function updateBatchBar(){
+    var bar=$('#batchBar'); if(!bar) return;
+    var ids=Object.keys(state.sel||{});
+    bar.style.display=ids.length?'flex':'none';
+    var c=$('#batchCount'); if(c) c.textContent='已选 '+ids.length+' 张 Selected';
+  }
+  function batchUpdate(ids, props){
+    if(online()){
+      setStatus('同步中');
+      Promise.all(ids.map(function(id){
+        return db.updateRecord({databaseId:DATABASE_ID, recordId:id, properties:props}).catch(function(){});
+      })).then(function(){ state.sel={}; loadData(); toast('已更新 '+ids.length+' 张 Updated'); });
+    } else {
+      ids.forEach(function(id){ var r=findRec(id); if(r) mergeProps(r, props); });
+      state.sel={}; saveLocal(); renderAll(); toast('已更新 '+ids.length+' 张 Updated');
+    }
+  }
+  function batchDelete(ids){
+    if(online()){
+      setStatus('同步中');
+      Promise.all(ids.map(function(id){
+        return db.deleteRecord({databaseId:DATABASE_ID, recordId:id}).catch(function(){});
+      })).then(function(){
+        state.records = state.records.filter(function(r){ return ids.indexOf(r._id)<0; });
+        state.sel={}; saveLocal(); loadData(); toast('已删除 '+ids.length+' 张 Deleted');
+      });
+    } else {
+      state.records = state.records.filter(function(r){ return ids.indexOf(r._id)<0; });
+      state.sel={}; saveLocal(); renderAll(); toast('已删除 '+ids.length+' 张 Deleted');
+    }
+  }
 
   /* ---------- 复习队列（显式队列，忘了/模糊排到队尾统一重做） ---------- */
   /* 错题循环：今天从"昨天做过的所有错题"开始，再接上按间隔到期的新题 */
@@ -1499,6 +1626,7 @@
       }
       renderReview();
     }
+    if(name==='cards') renderCards();
     if(name==='stats') renderFocus();
   }
 
@@ -1518,6 +1646,37 @@
   $('#btnGhSave').onclick=saveGhCfg;
   $('#btnGhClear').onclick=disconnectGh;
   $('#btnAdd').onclick=addMistake;
+  (function(){
+    var listEl=$('#cardsList');
+    if(listEl) listEl.addEventListener('click', function(e){
+      var item=e.target.closest ? e.target.closest('.card-item') : null; if(!item) return;
+      var id=item.getAttribute('data-id');
+      if(e.target.classList.contains('chk')){
+        if(e.target.checked) state.sel[id]=1; else delete state.sel[id];
+        item.classList.toggle('sel', e.target.checked);
+        updateBatchBar();
+      } else if(e.target.classList.contains('del')){
+        delete state.sel[id];
+        deleteCard(id);
+      } else {
+        var r=findRec(id); if(r){ state.focusId=id; openEdit(r); }
+      }
+    });
+    var _ct;
+    var se=$('#cardSearch'); if(se) se.addEventListener('input', function(){ clearTimeout(_ct); _ct=setTimeout(renderCards, 150); });
+    var cf=$('#cardCat'); if(cf) cf.addEventListener('change', renderCards);
+    var bc=$('#batchClearBtn'); if(bc) bc.onclick=function(){ state.sel={}; renderCards(); };
+    var bd=$('#batchDelBtn'); if(bd) bd.onclick=function(){
+      var ids=Object.keys(state.sel||{}); if(!ids.length) return;
+      if(!confirm('删除选中的 '+ids.length+' 张错题？ Delete '+ids.length+' cards?')) return;
+      batchDelete(ids);
+    };
+    var bt=$('#batchCat'); if(bt) bt.addEventListener('change', function(){
+      var ids=Object.keys(state.sel||{}); var v=this.value; this.value='';
+      if(!ids.length || !v) return;
+      batchUpdate(ids, {'分类':{select:v}});
+    });
+  })();
   $('#btnExport').onclick=exportBackup;
   $('#btnRestore').onclick=pickRestoreFile;
   $('#btnExportBackup').onclick=exportBackup;
@@ -1539,6 +1698,7 @@
   /* ---------- 启动 ---------- */
   db = cfgOk(ghCfg) ? createDb(ghCfg) : null;
   updateGhBanner();
+  fillCardFilters();
   renderBackup();
   if(online()){
     db.getSchema({databaseId:DATABASE_ID}).then(function(schema){
