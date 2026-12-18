@@ -348,6 +348,7 @@
       <div class="stat amber"><div class="n" id="stDue">0</div><div class="t">今天待复习 Due today</div></div>
       <div class="stat green"><div class="n" id="stMastered">0</div><div class="t">已掌握 Mastered</div></div>
       <div class="stat red"><div class="n" id="stOver">0</div><div class="t">已逾期 Overdue</div></div>
+      <div class="stat" style="grid-column:1/-1"><div class="n" id="stStreak" style="color:var(--primary)">0</div><div class="t">连续学习天数 Streak 🔥 每天复习几道题就能保持</div></div>
     </div>
     <div class="chart-card">
       <h3>学习时长 Study time</h3>
@@ -936,13 +937,14 @@
     $('#f-prompt').value=''; $('#f-myanswer').value=''; $('#f-correct').value=''; $('#f-note').value=''; $('#f-blank').value='';
     autoGrowAll();
     $('#f-category').selectedIndex=0; $('#f-type').selectedIndex=0; $('#blankField').style.display='none';
-    switchTab('review');
+    // 快速连记：留在录入页并聚焦题干框，方便一口气记多条
+    var fp=$('#f-prompt'); if(fp) fp.focus();
   }
   function offlineAdd(p){
     var sel=$('#f-category'); var catText = sel.options[sel.selectedIndex] ? sel.options[sel.selectedIndex].textContent : '';
     var rec = { _id:'local_'+Date.now(), '题干':p['题干'].text, '我的答案':p['我的答案'].text, '正确答案':p['正确答案'].text,
       '分类':catText, '题型':p['题型'].text, '填空题干':p['填空题干'].text, '笔记':p['笔记'].text, '创建时间':todayISO()+'T00:00:00Z', '下次复习':todayISO()+'T00:00:00Z', '间隔天数':0, '连续正确':0, legacyCategory:'', ease:2.5, lapses:0, needsReview:false };
-    state.records.push(rec); pending.push({type:'add', properties:p}); saveLocal(); savePending(); clearFormCache(); setStatus('离线模式'); renderAll(); toast('已存到本地（离线） Saved locally (offline)');
+    state.records.push(rec); pending.push({type:'add', properties:p}); saveLocal(); savePending(); clearFormCache(); setStatus('离线模式'); buildQueue(); renderAll(); toast('已存到本地（离线） Saved locally (offline)');
   }
   /* ---------- 编辑当前题目 ---------- */
   function applyReveal(){
@@ -1051,20 +1053,37 @@
     bumpReviewCount();
     markReviewed(id, level);
     var interval = r['间隔天数']||0, reps = r['连续正确']||0;
-    if(level===0){ reps=0; interval=1; }
-    else if(level===1){ interval = Math.max(1, Math.round(interval*1.3)); }
-    else { reps+=1; if(interval===0) interval=1; else if(interval===1) interval=3; else interval=Math.round(interval*2.2); }
+    var ease = Number(r['ease'])||2.5, lapses = Number(r['lapses'])||0;
+    /* 评分算法（SM-2 风格）：
+       忘了 → 进度清零、明天重来、难度系数下降、记一次遗忘
+       模糊 → 间隔小步增长（×1.3）、难度系数小降
+       记得 → 间隔×难度系数增长（封顶 60 天）、难度系数微升 */
+    if(level===0){
+      reps=0; interval=1; lapses+=1;
+      ease=Math.max(1.3, Math.round((ease-0.2)*100)/100);
+    }
+    else if(level===1){
+      reps=0; interval=Math.max(1, Math.round(Math.max(interval,1)*1.3));
+      ease=Math.max(1.3, Math.round((ease-0.15)*100)/100);
+    }
+    else {
+      reps+=1;
+      if(interval===0) interval=1;
+      else if(interval===1) interval=3;
+      else interval=Math.min(60, Math.round(interval*ease));
+      ease=Math.min(2.8, Math.round((ease+0.05)*100)/100);
+    }
     // 会了：按新间隔排到未来；忘了 / 模糊：留在今天，排到队尾统一再复习
     var next = (level===2) ? addDays(todayISO(), interval) : todayISO();
     // 记录本次复习日：明天的错题循环从"昨天做过的题"开始
-    var props = { '间隔天数':{number:interval}, '连续正确':{number:reps}, '下次复习':{date:next}, '上次复习':{date:todayISO()} };
+    var props = { '间隔天数':{number:interval}, '连续正确':{number:reps}, '下次复习':{date:next}, '上次复习':{date:todayISO()}, 'ease':{number:ease}, 'lapses':{number:lapses} };
     if(online()){
       setStatus('同步中');
       db.updateRecord({databaseId:DATABASE_ID, recordId:id, properties:props}).then(function(){ state.reviewed++; loadData(); })
         .catch(function(){ offlineRate(id, props); });
     } else { offlineRate(id, props); }
   }  function offlineRate(id, props){
-    var r=findRec(id); if(r){ r['间隔天数']=props['间隔天数'].number; r['连续正确']=props['连续正确'].number; r['下次复习']=props['下次复习'].date; r['上次复习']=props['上次复习'].date; }
+    var r=findRec(id); if(r){ r['间隔天数']=props['间隔天数'].number; r['连续正确']=props['连续正确'].number; r['下次复习']=props['下次复习'].date; r['上次复习']=props['上次复习'].date; if(props['ease']) r['ease']=props['ease'].number; if(props['lapses']) r['lapses']=props['lapses'].number; }
     pending.push({type:'update', id:id, properties:props}); state.reviewed++; saveLocal(); savePending(); setStatus('离线模式'); renderAll();
   }
   function deleteCard(id){
@@ -1346,6 +1365,11 @@
         mastered=all.filter(function(r){return (r['连续正确']||0)>=3;}).length;
     $('#stTotal').textContent=all.length; $('#stDue').textContent=due;
     $('#stMastered').textContent=mastered; $('#stOver').textContent=over;
+    // 连续学习天数：今天有复习则含今天，否则算到昨天为止
+    var streak=0, sd=todayISO();
+    if(!(reviewCount.days[sd]>0)) sd=addDays(sd,-1);
+    while((reviewCount.days[sd]||0)>0){ streak++; sd=addDays(sd,-1); }
+    var seEl=$('#stStreak'); if(seEl) seEl.textContent=streak;
     // 分类分布
     var counts={}; all.forEach(function(r){ var c=r['分类']||CAT_UNSORTED; counts[c]=(counts[c]||0)+1; });
     var catHtml=''; var names=Object.keys(counts);
