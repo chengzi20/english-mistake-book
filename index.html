@@ -1099,27 +1099,30 @@
     markReviewed(id, level);
     var interval = r['间隔天数']||0, reps = r['连续正确']||0;
     var ease = Number(r['ease'])||2.5, lapses = Number(r['lapses'])||0;
-    /* 评分算法（SM-2 风格）：
-       忘了 → 进度清零、明天重来、难度系数下降、记一次遗忘
-       模糊 → 间隔小步增长（×1.3）、难度系数小降
-       记得 → 间隔×难度系数增长（封顶 60 天）、难度系数微升 */
+    /* 评分算法（SM-2 风格 + 学习阶梯）：
+       忘了 → 进度清零、记一次遗忘、难度系数下降；本轮队尾立刻再练，学会后按 1天→3天→×ease 阶梯回升
+       模糊 → 进度只退 1 步（不清零）、间隔小步增长（×1.2）、难度系数小降；明天再复习
+       会了 → 间隔按学习阶梯增长：第 1 次记对 1 天、第 2 次 3 天起、之后 ×ease（封顶 120 天）；难度系数微升 */
     if(level===0){
       reps=0; interval=1; lapses+=1;
       ease=Math.max(1.3, Math.round((ease-0.2)*100)/100);
     }
     else if(level===1){
-      reps=0; interval=Math.max(1, Math.round(Math.max(interval,1)*1.3));
-      ease=Math.max(1.3, Math.round((ease-0.15)*100)/100);
+      reps=Math.max(0, reps-1);
+      interval=Math.max(1, Math.round(Math.max(interval,1)*1.2));
+      ease=Math.max(1.3, Math.round((ease-0.1)*100)/100);
     }
     else {
       reps+=1;
-      if(interval===0) interval=1;
-      else if(interval===1) interval=3;
-      else interval=Math.min(60, Math.round(interval*ease));
-      ease=Math.min(2.8, Math.round((ease+0.05)*100)/100);
+      if(reps===1) interval=1;
+      else if(reps===2) interval=Math.max(3, Math.round(Math.max(interval,1)*1.5));
+      else interval=Math.min(120, Math.round(Math.max(interval,3)*ease));
+      ease=Math.min(3.0, Math.round((ease+0.05)*100)/100);
     }
-    // 会了：按新间隔排到未来；忘了 / 模糊：留在今天，排到队尾统一再复习
-    var next = (level===2) ? addDays(todayISO(), interval) : todayISO();
+    // 会了：按新间隔排到未来；忘了：留在今天排到队尾再练一次；模糊：明天再复习
+    var next = (level===2) ? addDays(todayISO(), interval)
+             : (level===0) ? todayISO()
+             : addDays(todayISO(), 1);
     // 记录本次复习日：明天的错题循环从"昨天做过的题"开始
     var props = { '间隔天数':{number:interval}, '连续正确':{number:reps}, '下次复习':{date:next}, '上次复习':{date:todayISO()}, 'ease':{number:ease}, 'lapses':{number:lapses} };
     if(online()){
@@ -1363,24 +1366,32 @@
       if(inLoop(r, anchor)){ cyc.push(r); loop[r._id]=1; }
       else if(isDue(r)) rest.push(r);
     });
-    var byDue=function(a,b){ return (a['下次复习']||'').localeCompare(b['下次复习']||''); };
+    // 遗忘过的题（lapses>=2）优先复习，其次按到期日
+    var byDue=function(a,b){
+      var la=(Number(a['lapses'])||0)>=2?0:1, lb=(Number(b['lapses'])||0)>=2?0:1;
+      if(la!==lb) return la-lb;
+      return String(a['下次复习']||'').localeCompare(String(b['下次复习']||''));
+    };
     cyc.sort(byDue); rest.sort(byDue);
     state.loopIds = loop;
     return cyc.concat(rest);
   }
+  var DAILY_LIMIT = 60;   // 每日一轮上限：超出的题顺延到明天，避免逾期堆积
   function buildQueue(){
-    state.q = pendingRecords().map(function(r){ return r._id; });
+    var list = pendingRecords();
+    state.q = list.slice(0, DAILY_LIMIT).map(function(r){ return r._id; });
     state.qi = 0;
     state.qTotal = state.q.length;
     state.qDone = false;
   }
   function queueLen(){ return state.q.length - state.qi; }
   // 评完一题后调整队列：
-  //   忘了/模糊 -> 该题移到队尾，本轮其它题做完后统一再复习一次
-  //   会了      -> 该题出队，游标停在原位，下一张自然前移
+  //   忘了 -> 该题移到队尾，本轮其它题做完后再练一次
+  //   模糊 -> 出队（明天再复习），游标停在原位
+  //   会了 -> 该题出队，游标停在原位，下一张自然前移
   function afterRate(id, level){
     var at = state.q.indexOf(id);
-    if(level<2){
+    if(level===0){
       // 不立刻重做：从当前位置移除后放到队尾
       if(at>=0) state.q.splice(at,1);
       if(at>=0 && at<state.qi) state.qi--;
@@ -1403,10 +1414,14 @@
     var line = $('#loopLine');
     if(line){
       var over = all.filter(isOver).length;
-      line.textContent = cycN>0
-        ? ('昨天做过的 '+cycN+' 张全部回到今天 · 逾期 '+over+' 张 · Yesterday\u2019s '+cycN+' cards all come back today · '+over+' overdue')
-        : ('昨天做过的题会全部回到今天 · 逾期 '+over+' 张 · Yesterday\u2019s mistakes all come back today · '+over+' overdue');
-      line.style.display = (cycN>0 || over>0) ? 'block' : 'none';
+      var defer = Math.max(0, n - DAILY_LIMIT);
+      var parts = [];
+      if(defer>0) parts.push('今天先做 '+DAILY_LIMIT+' 张（每日上限），其余 '+defer+' 张顺延 Daily cap '+DAILY_LIMIT+', '+defer+' deferred');
+      if(cycN>0) parts.push('昨天做过的 '+cycN+' 张回到今天 Yesterday\u2019s '+cycN+' cards back');
+      else parts.push('昨天做过的题会回到今天 Yesterday\u2019s mistakes come back');
+      if(over>0) parts.push('逾期 '+over+' 张 '+over+' overdue');
+      line.textContent = parts.join(' · ');
+      line.style.display = parts.length ? 'block' : 'none';
     }
   }
 
@@ -1418,7 +1433,10 @@
     if(state.qi >= state.q.length){
       $('#revInfo').textContent = '待复习 0 张 Due';
       $('#revDoneInfo').textContent = '';
-      area.innerHTML='<div class="rev-done"><div class="big">今天复习完了 🎉 All done for today!</div>去「录入」记几条新错题，明天接着刷。 Add new mistakes in the Add tab and keep going tomorrow.</div>';
+      var restN = (state.records||[]).filter(function(r){ return isDue(r) || inLoop(r); }).length;
+      area.innerHTML = restN>0
+        ? '<div class="rev-done"><div class="big">这一轮复习完了 🎉 Round done!</div>还有 '+restN+' 张到期题，按每日上限顺延到明天。 '+restN+' more due cards deferred to tomorrow.</div>'
+        : '<div class="rev-done"><div class="big">今天复习完了 🎉 All done for today!</div>去「录入」记几条新错题，明天接着刷。 Add new mistakes in the Add tab and keep going tomorrow.</div>';
       return;
     }
     var r = findRec(state.q[state.qi]);
@@ -1459,9 +1477,9 @@
           '<div class="card-bottom-main">'+
             '<button class="reveal" id="btnCheck">对答案 Check answer</button>'+
             '<div class="rate" id="rateBox">'+
-              '<button class="r0" data-lv="0" title="放到最后，本轮其它题做完再统一复习 Defer to end">忘了 Forgot <span class="kbd">1</span></button>'+
-              '<button class="r1" data-lv="1" title="放到最后，本轮其它题做完再统一复习 Defer to end">模糊 Vague <span class="kbd">2</span></button>'+
-              '<button class="r2" data-lv="2" title="排到以后再复习 Review later">会了 Got it <span class="kbd">3</span></button>'+
+              '<button class="r0" data-lv="0" title="记一次遗忘，排到本轮队尾再练；学会后 1天→3天→×ease Lapse: retry at end of round">忘了 Forgot <span class="kbd">1</span></button>'+
+              '<button class="r1" data-lv="1" title="进度只退一步，明天再复习 Hard: back tomorrow">模糊 Vague <span class="kbd">2</span></button>'+
+              '<button class="r2" data-lv="2" title="按学习阶梯排到以后（1天→3天→×ease）Review later">会了 Got it <span class="kbd">3</span></button>'+
             '</div>'+
           '</div>'+
         '</div>'+
