@@ -1010,8 +1010,7 @@
       box.className='ansdiff';
       var rows=diffRows(input, ans);
       box.innerHTML =
-        '<div class="ad-row"><span class="ad-tag">你写的 Yours</span><span class="ad-text">'+rows.user+'</span></div>'+
-        '<div class="ad-row"><span class="ad-tag">正确 Correct</span><span class="ad-text">'+rows.correct+'</span></div>';
+        '<div class="ad-row"><span class="ad-tag">你写的 Yours</span><span class="ad-text">'+rows.user+'</span></div>';
       back.insertBefore(box, verdict.nextSibling);
     }
     $('#btnCheck').style.display='none';
@@ -1615,7 +1614,7 @@
       return t;
     }).join('');
   }
-  // 分两行渲染：你写的（仅用户答案，错处标红）/ 正确（仅正确答案，纠正处标绿）
+  // 对照框只渲染一行：你写的（仅用户答案，错处标红）；正确答案统一由下方「正确答案」区块展示，不重复显示
   function diffRows(user, correct){
     var parts = diffParts(user, correct);
     var u='', c='';
