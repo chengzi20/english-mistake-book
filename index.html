@@ -1006,8 +1006,10 @@
     if(!ok && input){
       var box=document.createElement('div');
       box.className='ansdiff';
+      var rows=diffRows(input, ans);
       box.innerHTML =
-        '<div class="ad-row"><span class="ad-tag">你写的 Yours</span><span class="ad-text">'+markDiff(input, ans)+'</span></div>';
+        '<div class="ad-row"><span class="ad-tag">你写的 Yours</span><span class="ad-text">'+rows.user+'</span></div>'+
+        '<div class="ad-row"><span class="ad-tag">正确 Correct</span><span class="ad-text">'+rows.correct+'</span></div>';
       back.insertBefore(box, verdict.nextSibling);
     }
     $('#btnCheck').style.display='none';
@@ -1592,6 +1594,17 @@
             : esc(p.s);
       return t;
     }).join('');
+  }
+  // 分两行渲染：你写的（仅用户答案，错处标红）/ 正确（仅正确答案，纠正处标绿）
+  function diffRows(user, correct){
+    var parts = diffParts(user, correct);
+    var u='', c='';
+    parts.forEach(function(p){
+      if(p.t==='same'){ u+=esc(p.s); c+=esc(p.s); }
+      else if(p.t==='bad'){ u+='<span class="bad">'+esc(p.s)+'</span>'; }
+      else if(p.t==='good'){ c+='<span class="good">'+esc(p.s)+'</span>'; }
+    });
+    return {user:u, correct:c};
   }
   function scrollTop(){ window.scrollTo({top:0,behavior:'smooth'}); }
 
