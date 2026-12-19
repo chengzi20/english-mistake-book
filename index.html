@@ -990,6 +990,8 @@
   /* ---------- 编辑当前题目 ---------- */
   function applyReveal(){
     var input=(state.lastInput||'').trim();
+    // 兜底：state.lastInput 可能被同步触发的重新渲染意外清空，从 DOM 恢复
+    if(!input){ var ai0=$('#ansInput'); if(ai0 && ai0.value) input=ai0.value.trim(); state.lastInput=input; }
     var ans=(state.curAns||'').trim();
     var ok = input && norm(input)===norm(ans);
     var verdict=document.createElement('div');
