@@ -1010,8 +1010,20 @@
       box.className='ansdiff';
       var rows=diffRows(input, ans);
       box.innerHTML =
-        '<div class="ad-row"><span class="ad-tag">你写的 Yours</span><span class="ad-text">'+rows.user+'</span></div>';
+        '<div class="ad-row"><span class="ad-tag">你写的 Yours</span><span class="ad-text">'+rows.user+'</span></div>'+
+        '<div class="ad-row"><span class="ad-tag">正确 Correct</span><span class="ad-text">'+rows.correct+'</span></div>';
       back.insertBefore(box, verdict.nextSibling);
+    }
+    // 对照框已展示正确答案时，底部区块不再重复显示答案句，只留笔记
+    var showBox = !ok && input;
+    var ansEl2 = back.querySelector('.ans'), labEl2 = back.querySelector('.q-label'), noteEl2 = back.querySelector('.note');
+    if(showBox){
+      if(ansEl2) ansEl2.style.display='none';
+      if(noteEl2){ if(labEl2) labEl2.textContent='笔记 Notes'; }
+      else if(labEl2){ labEl2.style.display='none'; }
+    }else{
+      if(ansEl2) ansEl2.style.display='';
+      if(labEl2){ labEl2.style.display=''; labEl2.textContent='正确答案 Correct answer'; }
     }
     $('#btnCheck').style.display='none';
     $('#rateBox').style.display='flex';
@@ -1614,7 +1626,7 @@
       return t;
     }).join('');
   }
-  // 对照框只渲染一行：你写的（仅用户答案，错处标红）；正确答案统一由下方「正确答案」区块展示，不重复显示
+  // 对照框渲染两行：你写的（错处标红）/ 正确（纠正处标绿）；此时底部不再重复显示答案句，只保留笔记
   function diffRows(user, correct){
     var parts = diffParts(user, correct);
     var u='', c='';
